@@ -7,6 +7,8 @@ import {
   LineType,
   TicTacToeMode,
   GameChatMessage,
+  LiveGameSummary,
+  GameStage,
 } from '../../../shared/types';
 import { BingoEvaluator } from './BingoEvaluator';
 import { TossEngine } from './TossEngine';
@@ -24,6 +26,10 @@ export class RoomManager {
   private playerToRoom: Map<string, string> = new Map();
   // Socket ID -> Stable Player ID lookup
   private socketToPlayer: Map<string, string> = new Map();
+  // Room ID -> Set of Spectator Socket IDs
+  private roomSpectators: Map<string, Set<string>> = new Map();
+  // Spectator Socket ID -> Room ID lookup
+  private spectatorToRoom: Map<string, string> = new Map();
 
   private getDotsGameInstance(roomId: string): DotsAndBoxesGame | undefined {
     const engine = this.activeGameEngines.get(roomId);
@@ -923,6 +929,172 @@ export class RoomManager {
       dotsState: dotsGame ? dotsGame.getDotsState() : undefined,
       ticTacToeState: ticTacToeGame ? ticTacToeGame.getTicTacToeState() : undefined,
       chatMessages: room.chatMessages || [],
+      spectatorCount: this.getSpectatorCount(roomId),
+    };
+  }
+
+  public isLiveStage(stage: GameStage): boolean {
+    return (
+      stage === 'BOARD_SETUP' ||
+      stage === 'TOSS' ||
+      stage === 'PLAYING' ||
+      stage === 'DOTS_PLAYING' ||
+      stage === 'TICTACTOE_MODE_SELECT' ||
+      stage === 'TICTACTOE_PLAYING'
+    );
+  }
+
+  public getLiveGames(): LiveGameSummary[] {
+    const liveGames: LiveGameSummary[] = [];
+    for (const [roomId, room] of this.rooms.entries()) {
+      if (!room.selectedGame || !this.isLiveStage(room.stage)) continue;
+      if (room.players.length < 2) continue;
+
+      const allDisconnected = room.players.every((p) => p.isConnected === false || !p.id);
+      if (allDisconnected) continue;
+
+      if (!room.startedAt) {
+        room.startedAt = Date.now();
+      }
+
+      const dotsGame = this.getDotsGameInstance(roomId);
+      const dotsScores = dotsGame ? dotsGame.getDotsState().scores : undefined;
+
+      const players = room.players.map((p) => {
+        const pId = p.playerId || p.id;
+        let score: number | undefined;
+        if (room.selectedGame === 'bingo') {
+          score = room.completedLineCounts?.[pId] ?? 0;
+        } else if (room.selectedGame === 'dots' && dotsScores) {
+          score = dotsScores[pId] ?? 0;
+        }
+        return {
+          id: pId,
+          nickname: p.nickname,
+          ...(score !== undefined ? { score } : {}),
+        };
+      });
+
+      liveGames.push({
+        roomId,
+        gameType: room.selectedGame,
+        stage: room.stage,
+        players,
+        spectatorCount: this.getSpectatorCount(roomId),
+        startedAt: room.startedAt,
+      });
+    }
+    return liveGames;
+  }
+
+  public addSpectator(roomId: string, socketId: string): { success: boolean; error?: string } {
+    const room = this.rooms.get(roomId);
+    if (!room) {
+      return { success: false, error: 'Room not found or no longer active.' };
+    }
+    if (!room.selectedGame || !this.isLiveStage(room.stage)) {
+      return { success: false, error: 'This match is not currently live for spectating.' };
+    }
+
+    // Prevent a player in a room from joining as spectator on the same socket
+    const playerId = this.socketToPlayer.get(socketId);
+    if (playerId && this.playerToRoom.has(playerId)) {
+      return { success: false, error: 'Leave your current room before spectating another match.' };
+    }
+
+    // Clean up any previous spectator membership for this socket
+    this.removeSpectator(socketId);
+
+    let spectators = this.roomSpectators.get(roomId);
+    if (!spectators) {
+      spectators = new Set<string>();
+      this.roomSpectators.set(roomId, spectators);
+    }
+    spectators.add(socketId);
+    this.spectatorToRoom.set(socketId, roomId);
+    return { success: true };
+  }
+
+  public removeSpectator(socketId: string): { roomId?: string; count?: number } {
+    const roomId = this.spectatorToRoom.get(socketId);
+    if (!roomId) return {};
+    this.spectatorToRoom.delete(socketId);
+    const spectators = this.roomSpectators.get(roomId);
+    if (spectators) {
+      spectators.delete(socketId);
+      const count = spectators.size;
+      if (count === 0) {
+        this.roomSpectators.delete(roomId);
+      }
+      return { roomId, count };
+    }
+    return { roomId, count: 0 };
+  }
+
+  public isSpectator(socketId: string): boolean {
+    return this.spectatorToRoom.has(socketId);
+  }
+
+  public getSpectatorRoomId(socketId: string): string | undefined {
+    return this.spectatorToRoom.get(socketId);
+  }
+
+  public getSpectators(roomId: string): string[] {
+    const spectators = this.roomSpectators.get(roomId);
+    return spectators ? Array.from(spectators) : [];
+  }
+
+  public getSpectatorCount(roomId: string): number {
+    return this.roomSpectators.get(roomId)?.size || 0;
+  }
+
+  public getSpectatorRoomState(roomId: string, socketId: string): ClientRoomState | null {
+    const room = this.rooms.get(roomId);
+    if (!room) return null;
+
+    const completedCounts = room.completedLineCounts || {};
+    const publicPlayers = room.players.map((p) => {
+      const pId = p.playerId || p.id;
+      return {
+        id: pId,
+        nickname: p.nickname,
+        isHost: p.isHost,
+        isReady: p.isReady,
+        isBoardReady: p.isBoardReady,
+        wantsRematch: !!p.wantsRematch,
+        isConnected: p.isConnected !== false && !!p.id,
+        completedLines: completedCounts[pId] || 0,
+      };
+    });
+
+    const dotsGame = this.getDotsGameInstance(roomId);
+    const ticTacToeGame = this.getTicTacToeGameInstance(roomId);
+
+    return {
+      roomId: room.roomId,
+      stage: room.stage,
+      selectedGame: room.selectedGame,
+      tictactoeMode: room.tictactoeMode,
+      players: publicPlayers,
+      myBoard: null, // Spectators never receive secret player boards
+      myPlayerId: `spectator_${socketId}`,
+      mySocketId: socketId,
+      isSpectator: true,
+      spectatorCount: this.getSpectatorCount(roomId),
+      spectatorBoards: room.boards,
+      tossChoice: room.tossChoice,
+      tossWinnerId: room.tossWinnerId,
+      tossChooserId: room.tossChooserId,
+      currentTurnPlayerId: room.currentTurnPlayerId,
+      calledNumbers: room.calledNumbers,
+      latestCalledNumber: room.calledNumbers[room.calledNumbers.length - 1] || null,
+      winnerId: room.winnerId,
+      myCompletedLines: 0,
+      opponentCompletedLines: 0,
+      myWinningLineIndices: [],
+      dotsState: dotsGame ? dotsGame.getDotsState() : undefined,
+      ticTacToeState: ticTacToeGame ? ticTacToeGame.getTicTacToeState() : undefined,
+      chatMessages: [], // Spectators do not receive private player chat
     };
   }
 }

@@ -9,10 +9,10 @@ import { ActiveGameRenderer } from './games/GameRegistry';
 import { GameChat } from './components/shared/GameChat';
 import { VoiceChat } from './components/shared/VoiceChat';
 import { PlayerLeftModal } from './components/screens/PlayerLeftModal';
-import { Wifi, WifiOff, LogOut, X, Gamepad2, Github, Instagram, Linkedin } from 'lucide-react';
+import { Wifi, WifiOff, LogOut, X, Gamepad2, Github, Instagram, Linkedin, Eye, LayoutGrid } from 'lucide-react';
 
 const MainContent: React.FC = () => {
-  const { roomState, isConnected, isReconnecting, isRestoringSession, errorMessage, clearErrorMessage, endSession } = useBingoSocket();
+  const { roomState, isConnected, isReconnecting, isRestoringSession, errorMessage, clearErrorMessage, endSession, returnToLobby } = useBingoSocket();
 
   const renderCurrentScreen = () => {
     if (!roomState) {
@@ -96,6 +96,18 @@ const MainContent: React.FC = () => {
               </div>
             )}
 
+            {isGameplayActive && !roomState?.isSpectator && (
+              <button
+                type="button"
+                onClick={returnToLobby}
+                className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 text-blue-300 hover:text-blue-200 text-xs font-semibold transition-all duration-150 shadow-sm active:scale-95 cursor-pointer"
+                title="Return to room lobby to choose another game"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Back to Menu</span>
+              </button>
+            )}
+
             {roomState && (
               <button
                 type="button"
@@ -104,7 +116,7 @@ const MainContent: React.FC = () => {
                 title="End session and return to Welcome Screen"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span>End Session</span>
+                <span>{roomState.isSpectator ? 'Exit Spectator' : 'End Session'}</span>
               </button>
             )}
           </div>
@@ -131,10 +143,36 @@ const MainContent: React.FC = () => {
       <PlayerLeftModal />
 
       {/* Shared In-Game Glass Chat Overlay */}
-      {isGameplayActive && <GameChat />}
+      {isGameplayActive && !roomState?.isSpectator && <GameChat />}
 
       {/* Real-Time P2P Voice Chat Controls (Lobby & Gameplay) */}
-      <VoiceChat />
+      {!roomState?.isSpectator && <VoiceChat />}
+
+      {/* Spectator Mode Banner */}
+      {roomState?.isSpectator && (
+        <div className="w-full bg-emerald-500/10 border-b border-emerald-500/20 px-4 py-2">
+          <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 font-bold">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                SPECTATING (READ-ONLY)
+              </span>
+              <span className="font-mono text-slate-300">Room #{roomState.roomId}</span>
+              <span className="inline-flex items-center gap-1 text-slate-400">
+                <Eye className="w-3.5 h-3.5 text-emerald-400" />
+                {roomState.spectatorCount ?? 1} watching
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={endSession}
+              className="px-3 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-white/10 font-semibold transition-colors cursor-pointer"
+            >
+              Exit Spectator
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main View Area */}
       <main className="flex-1 flex flex-col">{renderCurrentScreen()}</main>

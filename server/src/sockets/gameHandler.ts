@@ -19,11 +19,17 @@ export function registerGameHandlers(
     return roomManager.getPlayerIdBySocket(socket.id) || socket.id;
   };
 
-  // Helper to emit privacy-safe room update to all players in a room
+  // Helper to broadcast live games list to all connected clients
+  const broadcastLiveGames = () => {
+    io.emit('live_games:updated', roomManager.getLiveGames());
+  };
+
+  // Helper to emit privacy-safe room update to all players and spectators in a room
   const broadcastRoomUpdate = (roomId: string) => {
     const room = roomManager.getRoom(roomId);
     if (!room) {
       console.log(`[GAME] broadcastRoomUpdate failed: Room ${roomId} not found`);
+      broadcastLiveGames();
       return;
     }
 
@@ -39,6 +45,18 @@ export function registerGameHandlers(
         }
       }
     }
+
+    // 2. Emit read-only state to all spectators watching this room
+    const spectators = roomManager.getSpectators(roomId);
+    for (const specSocketId of spectators) {
+      const specState = roomManager.getSpectatorRoomState(roomId, specSocketId);
+      if (specState) {
+        io.to(specSocketId).emit('room:updated', specState);
+      }
+    }
+
+    // 3. Keep live games list synchronized
+    broadcastLiveGames();
 
     // 2. Dynamic lookup & sync for all active sockets joined in room.roomId
     io.in(room.roomId)
@@ -69,6 +87,85 @@ export function registerGameHandlers(
         console.error('[GAME] Error fetching sockets for broadcast update:', err);
       });
   };
+
+  // Strict server-side spectator permission guard
+  const SPECTATOR_ALLOWED_EVENTS = new Set([
+    'live_games:list',
+    'spectator:join',
+    'spectator:leave',
+  ]);
+
+  socket.use(([event, ...args], next) => {
+    if (roomManager.isSpectator(socket.id) && !SPECTATOR_ALLOWED_EVENTS.has(event)) {
+      const maybeCallback = args[args.length - 1];
+      if (typeof maybeCallback === 'function') {
+        maybeCallback({
+          success: false,
+          error: 'Spectators have read-only access and cannot perform gameplay actions.',
+        });
+      }
+      return;
+    }
+    next();
+  });
+
+  // Live Games & Spectator Handlers
+  socket.on('live_games:list', (callback) => {
+    try {
+      const games = roomManager.getLiveGames();
+      if (typeof callback === 'function') {
+        callback({ success: true, games });
+      }
+    } catch (err: any) {
+      if (typeof callback === 'function') {
+        callback({ success: false, games: [], error: err?.message || 'Failed to fetch live games' });
+      }
+    }
+  });
+
+  socket.on('spectator:join', ({ roomId }, callback) => {
+    try {
+      const cleanRoomId = (roomId || '').trim().toUpperCase();
+      const res = roomManager.addSpectator(cleanRoomId, socket.id);
+      if (!res.success) {
+        callback({ success: false, error: res.error });
+        return;
+      }
+
+      socket.join(`spectator:${cleanRoomId}`);
+      const state = roomManager.getSpectatorRoomState(cleanRoomId, socket.id);
+      if (!state) {
+        roomManager.removeSpectator(socket.id);
+        socket.leave(`spectator:${cleanRoomId}`);
+        callback({ success: false, error: 'Unable to load match state.' });
+        return;
+      }
+
+      const count = roomManager.getSpectatorCount(cleanRoomId);
+      io.to(`spectator:${cleanRoomId}`).emit('spectator:count_updated', { roomId: cleanRoomId, count });
+      broadcastRoomUpdate(cleanRoomId);
+      callback({ success: true, state });
+    } catch (err: any) {
+      callback({ success: false, error: err?.message || 'Failed to join as spectator' });
+    }
+  });
+
+  socket.on('spectator:leave', () => {
+    const { roomId, count } = roomManager.removeSpectator(socket.id);
+    if (roomId) {
+      socket.leave(`spectator:${roomId}`);
+      io.to(`spectator:${roomId}`).emit('spectator:count_updated', { roomId, count: count ?? 0 });
+      broadcastRoomUpdate(roomId);
+    }
+  });
+
+  socket.on('disconnect', () => {
+    const { roomId, count } = roomManager.removeSpectator(socket.id);
+    if (roomId) {
+      io.to(`spectator:${roomId}`).emit('spectator:count_updated', { roomId, count: count ?? 0 });
+      broadcastRoomUpdate(roomId);
+    }
+  });
 
   // Auto Reconnect Check on Connection
   const handshakePlayerId = socket.handshake.auth?.playerId;

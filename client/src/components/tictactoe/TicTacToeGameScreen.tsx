@@ -37,6 +37,7 @@ export const TicTacToeGameScreen: React.FC = () => {
     ticTacToeState.rematchRequestedBy && ticTacToeState.rematchRequestedBy !== playerId;
 
   const handleMakeMove = (cellIndex: number) => {
+    if (roomState.isSpectator) return;
     makeTicTacToeMove(cellIndex);
   };
 

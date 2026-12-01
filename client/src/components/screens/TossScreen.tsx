@@ -22,15 +22,16 @@ export const TossScreen: React.FC = () => {
   const opponent = roomState.players.find((p) => p.id !== me?.id);
 
   // Designated toss chooser: defaults to guest/opponent
+  const isSpectator = !!roomState.isSpectator;
   const chooserId = roomState.tossChooserId || (opponent?.id);
-  const isChooser = chooserId === (me?.id) || chooserId === playerId || (!me?.isHost && !!opponent);
+  const isChooser = !isSpectator && (chooserId === (me?.id) || chooserId === playerId || (!me?.isHost && !!opponent));
 
   // Active choice & outcome state
   const activeChoice = roomState.tossChoice || tossNotification?.choice || localChoice;
   const outcome = tossNotification?.outcome;
   const tossWinnerId = roomState.tossWinnerId || tossNotification?.winnerId;
 
-  const isWinner = tossWinnerId ? (tossWinnerId === me?.id || tossWinnerId === playerId) : false;
+  const isWinner = !isSpectator && (tossWinnerId ? (tossWinnerId === me?.id || tossWinnerId === playerId) : false);
   const winnerNickname = tossNotification?.winnerNickname ||
     (tossWinnerId ? roomState.players.find((p) => p.id === tossWinnerId)?.nickname : undefined);
 

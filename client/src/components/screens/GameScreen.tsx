@@ -11,16 +11,86 @@ import { ShieldCheck, Zap, Lock } from 'lucide-react';
 export const GameScreen: React.FC = () => {
   const { roomState, calledNotification, callNumber } = useBingoSocket();
 
-  if (!roomState || !roomState.myBoard) return null;
+  if (!roomState) return null;
+
+  const isSpectator = !!roomState.isSpectator;
+  if (!isSpectator && !roomState.myBoard) return null;
 
   const me = roomState.players.find((p) => p.id === roomState.myPlayerId || p.id === roomState.mySocketId);
   const opponent = roomState.players.find((p) => p.id !== me?.id);
-  const isMyTurn = roomState.currentTurnPlayerId === me?.id;
+  const isMyTurn = !isSpectator && roomState.currentTurnPlayerId === me?.id;
   const currentTurnPlayer = roomState.players.find((p) => p.id === roomState.currentTurnPlayerId);
 
   const handleCallNumber = async (num: number) => {
+    if (isSpectator) return;
     await callNumber(num);
   };
+
+  if (isSpectator) {
+    const p1 = roomState.players[0];
+    const p2 = roomState.players[1];
+    const p1Board = p1 ? roomState.spectatorBoards?.[p1.id] : undefined;
+    const p2Board = p2 ? roomState.spectatorBoards?.[p2.id] : undefined;
+
+    return (
+      <div className="flex-1 min-h-[calc(100vh-57px)] flex flex-col items-center justify-between p-3 md:p-6 max-w-6xl mx-auto w-full relative">
+        <CalledPopup notification={calledNotification} mySocketId={roomState.mySocketId} />
+        <WinnerModal />
+
+        {/* Top Game Status Bar */}
+        <div className="w-full glass-panel p-4 rounded-2xl border border-white/10 mb-6 shadow-xl">
+          <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <span className="text-sm font-bold text-blue-300">{p1?.nickname || 'Player 1'}</span>
+              <span className="text-xs font-mono text-slate-600 font-black">VS</span>
+              <span className="text-sm font-bold text-purple-300">{p2?.nickname || 'Player 2'}</span>
+            </div>
+
+            <Badge variant="amber" className="!px-4 !py-2 text-xs md:text-sm flex items-center gap-2">
+              <Zap className="w-4 h-4 text-amber-300" />
+              <span>{currentTurnPlayer?.nickname || 'Player'}&apos;s TURN</span>
+            </Badge>
+          </div>
+        </div>
+
+        {/* Spectator Dual-Board View */}
+        <div className="w-full flex flex-col xl:flex-row items-center xl:items-start justify-center gap-6 my-auto">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 flex-1 w-full">
+            {[
+              { player: p1, board: p1Board, color: 'text-blue-300' },
+              { player: p2, board: p2Board, color: 'text-purple-300' },
+            ].map(({ player, board, color }, idx) => (
+              <div key={player?.id || idx} className="flex flex-col items-center gap-3">
+                <div className="flex items-center justify-between w-full max-w-[380px] px-2">
+                  <span className={`text-sm font-bold ${color}`}>
+                    {player?.nickname || `Player ${idx + 1}`}
+                  </span>
+                  <BingoProgress completedLinesCount={player?.completedLines || 0} />
+                </div>
+                {board ? (
+                  <BingoBoard
+                    board={board}
+                    calledNumbers={roomState.calledNumbers}
+                    winningLineIndices={[]}
+                    isMyTurn={false}
+                    onCallNumber={async () => {}}
+                  />
+                ) : (
+                  <div className="w-full max-w-[380px] aspect-square rounded-2xl border border-white/10 bg-slate-900/60 flex items-center justify-center text-xs text-slate-400">
+                    Waiting for board...
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="w-full xl:w-72 shrink-0">
+            <NumberHistory calledNumbers={roomState.calledNumbers} />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex-1 min-h-[calc(100vh-57px)] flex flex-col items-center justify-between p-3 md:p-6 max-w-6xl mx-auto w-full relative">
@@ -83,7 +153,7 @@ export const GameScreen: React.FC = () => {
         {/* Center: 5x5 Bingo Board */}
         <div className="w-full max-w-[460px] shrink-0 flex flex-col items-center mx-auto">
           <BingoBoard
-            board={roomState.myBoard}
+            board={roomState.myBoard!}
             calledNumbers={roomState.calledNumbers}
             winningLineIndices={roomState.myWinningLineIndices}
             isMyTurn={isMyTurn}
