@@ -8,6 +8,7 @@ import {
   GameType,
   LineType,
   TicTacToeMode,
+  LiveGameSummary,
 } from '../../../shared/types';
 
 interface BingoSession {
@@ -97,6 +98,12 @@ interface SocketContextType {
   endSession: () => void;
   clearErrorMessage: () => void;
   clearPlayerLeftNotification: () => void;
+  liveGames: LiveGameSummary[];
+  isLoadingLiveGames: boolean;
+  isSpectator: boolean;
+  fetchLiveGames: () => Promise<void>;
+  joinAsSpectator: (roomId: string) => Promise<{ success: boolean; error?: string }>;
+  leaveSpectatorMode: () => void;
 }
 
 const SocketContext = createContext<SocketContextType | undefined>(undefined);
@@ -118,6 +125,8 @@ export const SocketProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   });
 
   const [roomState, setRoomState] = useState<ClientRoomState | null>(null);
+  const [liveGames, setLiveGames] = useState<LiveGameSummary[]>([]);
+  const [isLoadingLiveGames, setIsLoadingLiveGames] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [playerLeftNotification, setPlayerLeftNotification] = useState<{ nickname: string } | null>(null);
   const [rematchNotification, setRematchNotification] = useState<{ nickname: string } | null>(null);
@@ -208,10 +217,21 @@ export const SocketProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       }
       setIsReconnecting(false);
       setIsRestoringSession(false);
-      if (state.roomId) {
+      if (state.roomId && !state.isSpectator) {
         const myPlayer = state.players.find((p) => p.id === state.myPlayerId || p.id === playerId);
         saveSessionRoom(state.roomId, myPlayer?.nickname || 'Player');
       }
+    });
+
+    newSocket.on('live_games:updated', (games: LiveGameSummary[]) => {
+      setLiveGames(games);
+    });
+
+    newSocket.on('spectator:count_updated', ({ roomId, count }) => {
+      setRoomState((prev) => {
+        if (!prev || prev.roomId !== roomId) return prev;
+        return { ...prev, spectatorCount: count };
+      });
     });
 
     newSocket.on('game_selection_updated', ({ selectedGame }) => {
@@ -437,11 +457,55 @@ export const SocketProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   };
 
   const endSession = () => {
+    if (roomState?.isSpectator) {
+      leaveSpectatorMode();
+      return;
+    }
     if (socket) socket.emit('room:leave');
     try {
       sessionStorage.removeItem(SESSION_KEY);
     } catch (err) {
       console.error('Failed to clear games_private_session', err);
+    }
+    setRoomState(null);
+    setRematchNotification(null);
+    setPlayerLeftNotification(null);
+    setIsRestoringSession(false);
+  };
+
+  const fetchLiveGames = async (): Promise<void> => {
+    if (!socket) return;
+    setIsLoadingLiveGames(true);
+    return new Promise((resolve) => {
+      socket.emit('live_games:list', (res) => {
+        setIsLoadingLiveGames(false);
+        if (res.success) {
+          setLiveGames(res.games);
+        } else if (res.error) {
+          setErrorMessage(res.error);
+        }
+        resolve();
+      });
+    });
+  };
+
+  const joinAsSpectator = (roomId: string): Promise<{ success: boolean; error?: string }> => {
+    return new Promise((resolve) => {
+      if (!socket) return resolve({ success: false, error: 'Not connected to server' });
+      socket.emit('spectator:join', { roomId }, (res) => {
+        if (res.success && res.state) {
+          setRoomState(res.state);
+        } else if (res.error) {
+          setErrorMessage(res.error);
+        }
+        resolve({ success: res.success, error: res.error });
+      });
+    });
+  };
+
+  const leaveSpectatorMode = () => {
+    if (socket) {
+      socket.emit('spectator:leave');
     }
     setRoomState(null);
     setRematchNotification(null);
@@ -486,6 +550,12 @@ export const SocketProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         endSession,
         clearErrorMessage,
         clearPlayerLeftNotification,
+        liveGames,
+        isLoadingLiveGames,
+        isSpectator: !!roomState?.isSpectator,
+        fetchLiveGames,
+        joinAsSpectator,
+        leaveSpectatorMode,
       }}
     >
       {children}

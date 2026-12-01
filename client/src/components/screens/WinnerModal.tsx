@@ -11,9 +11,55 @@ import {
 } from 'lucide-react';
 
 export const WinnerModal: React.FC = () => {
-  const { roomState, requestRematch, returnToLobby, rematchNotification } = useBingoSocket();
+  const { roomState, requestRematch, returnToLobby, leaveSpectatorMode, rematchNotification } = useBingoSocket();
 
   if (!roomState || roomState.stage !== 'GAME_OVER') return null;
+
+  const isSpectator = !!roomState.isSpectator;
+
+  if (isSpectator) {
+    const winner = roomState.players.find((p) => p.id === roomState.winnerId);
+    const loser = roomState.players.find((p) => p.id !== roomState.winnerId);
+
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xl animate-fade-in">
+        <div className="glass-panel max-w-md w-full p-6 md:p-8 rounded-3xl border border-white/15 text-center shadow-2xl relative overflow-hidden">
+          <div className="absolute -top-24 -left-24 w-64 h-64 rounded-full blur-3xl opacity-30 bg-amber-400" />
+          <div className="relative z-10">
+            <div className="w-20 h-20 mx-auto mb-4 rounded-full p-1 shadow-xl flex items-center justify-center bg-gradient-to-tr from-amber-500 to-yellow-300 shadow-amber-500/30">
+              <Trophy className="w-10 h-10 text-slate-950 animate-bounce" />
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-widest mb-2 bg-amber-500/10 border border-amber-500/30 text-amber-400">
+              Match Finished
+            </div>
+
+            <h2 className="text-2xl md:text-3xl font-black text-white mb-2">
+              {winner ? `${winner.nickname} Won!` : 'Game Over'}
+            </h2>
+
+            {winner && loser && (
+              <p className="text-sm text-slate-300 mb-6">
+                <span className="font-bold text-amber-300">{winner.nickname}</span> defeated{' '}
+                <span className="font-bold text-slate-200">{loser.nickname}</span>
+              </p>
+            )}
+
+            <GlassButton
+              type="button"
+              variant="primary"
+              fullWidth
+              onClick={leaveSpectatorMode}
+              className="flex items-center justify-center gap-2"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Exit Spectator</span>
+            </GlassButton>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const me = roomState.players.find(
     (p) => p.id === roomState.myPlayerId || p.id === roomState.mySocketId

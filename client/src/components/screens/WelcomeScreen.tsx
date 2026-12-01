@@ -1,16 +1,24 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { GlassCard } from '../ui/GlassCard';
 import { GlassButton } from '../ui/GlassButton';
 import { useBingoSocket } from '../../context/SocketContext';
-import { ShieldCheck, Users, PlusCircle, LogIn, Sparkles, Dices } from 'lucide-react';
+import { ShieldCheck, Users, PlusCircle, LogIn, Sparkles, Dices, Eye } from 'lucide-react';
+import { LiveGamesModal } from '../modals/LiveGamesModal';
 
 export const WelcomeScreen: React.FC = () => {
-  const { createRoom, joinRoom } = useBingoSocket();
+  const { createRoom, joinRoom, liveGames, fetchLiveGames, isConnected } = useBingoSocket();
   const [mode, setMode] = useState<'create' | 'join'>('create');
   const [nickname, setNickname] = useState('');
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isLiveGamesOpen, setIsLiveGamesOpen] = useState(false);
+
+  useEffect(() => {
+    if (isConnected) {
+      fetchLiveGames();
+    }
+  }, [isConnected]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -196,6 +204,38 @@ export const WelcomeScreen: React.FC = () => {
           <span>Strict Server-Authoritative & Zero Board Leaks</span>
         </div>
       </GlassCard>
+
+      {/* Live Games Option */}
+      <button
+        type="button"
+        onClick={() => setIsLiveGamesOpen(true)}
+        className="mt-4 w-full max-w-md group relative overflow-hidden rounded-2xl border border-white/10 bg-slate-900/60 hover:bg-slate-900/90 hover:border-emerald-500/40 p-4 transition-all duration-200 shadow-lg backdrop-blur-xl flex items-center justify-between cursor-pointer active:scale-[0.99]"
+      >
+        <div className="flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 group-hover:scale-105 transition-transform">
+            <Eye className="w-5 h-5" />
+          </div>
+          <div className="text-left">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-sm text-white tracking-wide">LIVE GAMES</span>
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+              </span>
+            </div>
+            <p className="text-xs text-slate-400">
+              {liveGames.length === 1
+                ? '1 Match Currently Playing'
+                : `${liveGames.length} Matches Currently Playing`}
+            </p>
+          </div>
+        </div>
+        <span className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold group-hover:bg-emerald-500/20 transition-colors">
+          Watch
+        </span>
+      </button>
+
+      <LiveGamesModal isOpen={isLiveGamesOpen} onClose={() => setIsLiveGamesOpen(false)} />
     </div>
   );
 };

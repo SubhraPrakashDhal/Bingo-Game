@@ -126,6 +126,7 @@ export interface RoomState {
   dotsState?: DotsGameState;
   ticTacToeState?: TicTacToeGameState;
   chatMessages?: GameChatMessage[];
+  startedAt?: number;
 }
 
 // Client-safe Player view (without secret board details)
@@ -140,6 +141,21 @@ export interface PublicPlayerInfo {
   completedLines: number;
 }
 
+export interface LiveGamePlayerInfo {
+  id: string;
+  nickname: string;
+  score?: number;
+}
+
+export interface LiveGameSummary {
+  roomId: string;
+  gameType: GameType;
+  stage: GameStage;
+  players: LiveGamePlayerInfo[];
+  spectatorCount: number;
+  startedAt: number;
+}
+
 export interface ClientRoomState {
   roomId: string;
   stage: GameStage;
@@ -149,6 +165,9 @@ export interface ClientRoomState {
   myBoard: number[] | null; // Only sent to the owner!
   myPlayerId: string;
   mySocketId: string;
+  isSpectator?: boolean;
+  spectatorCount?: number;
+  spectatorBoards?: { [playerId: string]: number[] };
   tossChoice?: CoinChoice;
   tossWinnerId?: string;
   tossChooserId?: string;
@@ -163,6 +182,7 @@ export interface ClientRoomState {
   dotsState?: DotsGameState;
   ticTacToeState?: TicTacToeGameState;
   chatMessages?: GameChatMessage[];
+  startedAt?: number;
 }
 
 // SOCKET EVENTS (Client -> Server)
@@ -187,6 +207,11 @@ export interface ClientToServerEvents {
   'send_message': (payload: { roomId: string; text: string }) => void;
   'room:leave': () => void;
 
+  // Live Games & Spectator Events (Client -> Server)
+  'live_games:list': (callback: (res: { success: boolean; games: LiveGameSummary[]; error?: string }) => void) => void;
+  'spectator:join': (payload: { roomId: string }, callback: (res: { success: boolean; state?: ClientRoomState; error?: string }) => void) => void;
+  'spectator:leave': () => void;
+
   // WebRTC Voice Signaling Events (Client -> Server)
   'voice:ready': (payload: { roomId: string }) => void;
   'voice:offer': (payload: { targetSocketId: string; offer: RTCSessionDescriptionInit }) => void;
@@ -208,6 +233,11 @@ export interface ServerToClientEvents {
   'error:message': (payload: { message: string }) => void;
   'player:disconnected': (payload: { nickname: string }) => void;
   'player:reconnected': (payload: { nickname: string }) => void;
+
+  // Live Games & Spectator Events (Server -> Client)
+  'live_games:updated': (games: LiveGameSummary[]) => void;
+  'spectator:count_updated': (payload: { roomId: string; count: number }) => void;
+  'spectator:room_closed': (payload: { roomId: string; reason: string }) => void;
 
   // WebRTC Voice Signaling Events (Server -> Client)
   'voice:ready': (payload: { senderSocketId: string; senderPlayerId: string }) => void;

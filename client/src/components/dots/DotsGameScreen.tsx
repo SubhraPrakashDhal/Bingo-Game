@@ -36,6 +36,7 @@ export const DotsGameScreen: React.FC = () => {
     dotsState.rematchRequestedBy && dotsState.rematchRequestedBy !== playerId;
 
   const handleMakeMove = (type: 'h' | 'v', row: number, col: number) => {
+    if (roomState.isSpectator) return;
     makeDotsMove(type, row, col);
   };
 
